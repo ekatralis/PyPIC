@@ -50,6 +50,8 @@
 #     all references.                                                  
 #----------------------------------------------------------------------
 
+from pathlib import Path
+
 import numpy as np
 import xobjects as xo
 #~ from abc import abstractmethod, ABCMeta
@@ -125,7 +127,9 @@ class PyPIC_Scatter_Gather(object):
 
         self.context = context
         if 'compute_sc_rho' not in context.kernels:
-            context.add_kernels(sources=['#include "PyPIC/headers/scatter_gather.h"'], kernels=_kernels)
+            # The header is passed as a file (not an #include line) so that the source text, and
+            # with it the CuPy kernel cache key, changes whenever the header changes
+            context.add_kernels(sources=[Path(__file__).parent / 'headers' / 'scatter_gather.h'], kernels=_kernels)
         
         if xg is not None and yg is not None:
             assert(x_aper is None and y_aper is None and dx is None and dy is None)
