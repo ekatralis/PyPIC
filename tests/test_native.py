@@ -84,3 +84,10 @@ def test_pickled_scatter_gather_rebuilds_kernels():
     assert 'compute_sc_rho' in pic.context.kernels
     pic.scatter(np.array([0.05]), np.array([0.05]), np.array([1.]), charge=2.)
     assert_allclose(pic.rho.sum() * pic.dx * pic.dy, 2.)
+
+
+def test_gather_without_particles_returns_empty_arrays():
+    pic = PyPIC_Scatter_Gather(xg=np.arange(5.), yg=np.arange(5.))
+    pic.efx = pic.efy = np.zeros((5, 5))
+    ex, ey = pic.gather(np.array([]), np.array([]))
+    assert ex.shape == ey.shape == (0,)

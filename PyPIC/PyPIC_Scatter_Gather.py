@@ -246,10 +246,10 @@ class PyPIC_Scatter_Gather(object):
     def _int_field(self, x_mp, y_mp, efx, efy, inside_mat=None):
         # Bilinear interpolation of grid quantities at the particle positions,
         # restricted to the nodes inside the chamber when inside_mat is given
-        if len(x_mp)==0:
-            return 0., 0.
-        xp = self.context.nplike_lib
         Ex_n, Ey_n = self.context.zeros(len(x_mp)), self.context.zeros(len(x_mp))
+        if len(x_mp) == 0:
+            return Ex_n, Ey_n
+        xp = self.context.nplike_lib
         kwargs = dict(N_mp=len(x_mp), x_mp=x_mp, y_mp=y_mp, bias_x=self.bias_x, bias_y=self.bias_y,
                       dx=self.dx, dy=self.dy, efx=xp.ascontiguousarray(efx), efy=xp.ascontiguousarray(efy),
                       Nxg=self.Nxg, Nyg=self.Nyg, Ex_n=Ex_n, Ey_n=Ey_n)
