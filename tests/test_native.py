@@ -1,6 +1,7 @@
 """Exercise installed native modules without requiring plotting."""
 
 from importlib import import_module
+import pickle
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -75,3 +76,11 @@ def test_poisson_solve_satisfies_discrete_equation():
     assert_allclose(laplacian[interior], expected[interior],
                     atol=np.max(np.abs(expected)) * 1e-12)
     assert np.all(np.isfinite(pic.gather(np.array([0.2]), np.array([0.1]))))
+
+
+def test_pickled_scatter_gather_rebuilds_kernels():
+    xg = np.linspace(-1., 1., 11)
+    pic = pickle.loads(pickle.dumps(PyPIC_Scatter_Gather(xg=xg, yg=xg)))
+    assert 'compute_sc_rho' in pic.context.kernels
+    pic.scatter(np.array([0.05]), np.array([0.05]), np.array([1.]), charge=2.)
+    assert_allclose(pic.rho.sum() * pic.dx * pic.dy, 2.)

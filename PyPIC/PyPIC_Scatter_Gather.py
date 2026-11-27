@@ -126,11 +126,8 @@ class PyPIC_Scatter_Gather(object):
         print('PyPIC Version 2.4.5')
 
         self.context = context
-        if 'compute_sc_rho' not in context.kernels:
-            # The header is passed as a file (not an #include line) so that the source text, and
-            # with it the CuPy kernel cache key, changes whenever the header changes
-            context.add_kernels(sources=[Path(__file__).parent / 'headers' / 'scatter_gather.h'], kernels=_kernels)
-        
+        self._add_kernels()
+
         if xg is not None and yg is not None:
             assert(x_aper is None and y_aper is None and dx is None and dy is None)
             assert(x_min is None and x_max is None and y_min is None and y_max is None)
@@ -195,6 +192,18 @@ class PyPIC_Scatter_Gather(object):
         self.bias_y = bias_y
 
                         
+    def _add_kernels(self):
+        if 'compute_sc_rho' not in self.context.kernels:
+            # The header is passed as a file (not an #include line) so that the source text, and
+            # with it the CuPy kernel cache key, changes whenever the header changes
+            self.context.add_kernels(sources=[Path(__file__).parent / 'headers' / 'scatter_gather.h'],
+                                     kernels=_kernels)
+
+    def __setstate__(self, state):
+        # A restored (unpickled) context has no compiled kernels
+        self.__dict__.update(state)
+        self._add_kernels()
+
     #@profile
     def scatter(self, x_mp, y_mp, nel_mp, charge = -qe, flag_add=False):
         
