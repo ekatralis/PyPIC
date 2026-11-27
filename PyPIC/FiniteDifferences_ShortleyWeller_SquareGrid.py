@@ -52,8 +52,7 @@
 
 import numpy as np
 import scipy.sparse as scsp
-from scipy.sparse.linalg import spsolve
-import scipy.sparse.linalg as ssl
+import xobjects as xo
 from .PyPIC_Scatter_Gather import PyPIC_Scatter_Gather
 from scipy.constants import e, epsilon_0
 
@@ -66,14 +65,19 @@ eps0 = epsilon_0
 
 class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
     #@profile
-    def __init__(self,chamb, Dh, sparse_solver = 'scipy_slu', tol_stem = 0.01, tol_der = 0.1, include_solver=True):
+    def __init__(self,chamb, Dh, sparse_solver = None, tol_stem = 0.01, tol_der = 0.1, include_solver=True,
+                 context=xo.context_default):
+        # The matrices are assembled on the host: chamb must work on host arrays
 
         print('Start PIC init.:')
         print('Finite Differences, Shortley-Weller, Square Grid')
         print('Using Shortley-Weller boundary approx.')
 
         self.Dh = Dh
-        super(FiniteDifferences_ShortleyWeller_SquareGrid, self).__init__(chamb.x_aper, chamb.y_aper, self.Dh, self.Dh)
+        super(FiniteDifferences_ShortleyWeller_SquareGrid, self).__init__(chamb.x_aper, chamb.y_aper, self.Dh, self.Dh,
+                                                                          context=context)
+        to_context = context.nparray_to_context_array
+        sparse_lib = context.splike_lib.sparse
         Nyg, Nxg = self.Nyg, self.Nxg
 
         [xn, yn]=np.meshgrid(self.xg,self.yg)
@@ -90,10 +94,6 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
 
         flag_outside_n_mat=np.reshape(flag_outside_n,(Nyg,Nxg),'F');
         flag_outside_n_mat=flag_outside_n_mat.T
-        [gx,gy]=np.gradient(np.double(flag_outside_n_mat));
-        gradmod=abs(gx)+abs(gy);
-        flag_border_mat=np.logical_and((gradmod>0), flag_outside_n_mat);
-        flag_border_n = flag_border_mat.flatten()
 
 
         if include_solver:
@@ -195,20 +195,7 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
             A=A.tocsr() #convert to csr format
 
             #Remove trivial equtions 
-            diagonal = A.diagonal()
-            N_full = len(diagonal)
-            indices_non_id = np.where(diagonal!=1.)[0]
-            N_sel = len(indices_non_id)
-
-            Msel = scsp.lil_matrix((N_full, N_sel))
-            for ii, ind in enumerate(indices_non_id):
-                Msel[ind, ii] =1.
-
-            Msel = Msel.tocsc()
-
-            Asel = Msel.T*A*Msel
-            Asel=Asel.tocsc()
-
+            indices_non_id = np.where(A.diagonal()!=1.)[0]
 
             self.xn = xn
             self.yn = yn
@@ -217,19 +204,19 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
             self.flag_outside_n = flag_outside_n
             self.flag_outside_n_mat = flag_outside_n_mat
             self.flag_force_zero = flag_force_zero
-            self.Asel = Asel
+            self.Asel = sparse_lib.csc_matrix(A[indices_non_id, :][:, indices_non_id].tocsc())
 
-            self.Dx = Dx.tocsc()
-
-            self.Dy = Dy.tocsc()
+            self.Dx = sparse_lib.csc_matrix(Dx.tocsc())
+            self.Dy = sparse_lib.csc_matrix(Dy.tocsc())
 
             self.sparse_solver = sparse_solver
 
             self.U_sc_eV_stp=0.;
 
-
-            self.Msel = Msel.tocsc()
-            self.Msel_T = (Msel.T).tocsc()
+            # The boundary condition as a factor and the selection as indices, avoiding
+            # boolean indexing (a synchronization point on GPU) at each solve
+            self.idx_sel = to_context(indices_non_id)
+            self.not_force_zero_factor = to_context((~flag_force_zero).astype(float))
 
             #initialize self.luobj
             self.build_sparse_solver()
@@ -247,12 +234,12 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
             self.tol_stem = None
             self.tol_der = None
 
-        self.flag_inside_n_mat = np.logical_not(flag_outside_n_mat).astype(np.int8)
+        self.flag_inside_n_mat = to_context(np.logical_not(flag_outside_n_mat).astype(np.int8))
         self.chamb = chamb
-        self.rho = np.zeros((self.Nxg,self.Nyg));
-        self.phi = np.zeros((self.Nxg,self.Nyg));
-        self.efx = np.zeros((self.Nxg,self.Nyg));
-        self.efy = np.zeros((self.Nxg,self.Nyg));
+        self.rho = context.zeros((self.Nxg,self.Nyg));
+        self.phi = context.zeros((self.Nxg,self.Nyg));
+        self.efx = context.zeros((self.Nxg,self.Nyg));
+        self.efy = context.zeros((self.Nxg,self.Nyg));
 
     #@profile    
     def solve(self, rho = None, flag_verbose = False):
@@ -269,29 +256,10 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
 
         return self._int_field(x_mp, y_mp, self.efx, self.efy, self.flag_inside_n_mat)
 
-    def build_sparse_solver(self):
-
-        if self.sparse_solver == 'scipy_slu':
-            print("Using scipy superlu solver...")
-            luobj = ssl.splu(self.Asel.tocsc())
-        elif self.sparse_solver == 'PyKLU':
-            print("Using klu solver...")
-            try:
-                import PyKLU.klu as klu
-                luobj = klu.Klu(self.Asel.tocsc())
-            except Exception as e:
-                print("Got exception: ", e)
-                print("Falling back on scipy superlu solver:")
-                luobj = ssl.splu(self.Asel.tocsc())
-        else:
-            raise ValueError('Solver not recognized!!!!\nsparse_solver must be "scipy_slu" or "PyKLU"\n')
-
-        self.luobj = luobj
-
     def get_state_object(self):
         state = FiniteDifferences_ShortleyWeller_SquareGrid(chamb=self.chamb, Dh=self.Dh,
                     sparse_solver = self.sparse_solver, tol_stem = self.tol_stem, tol_der = self.tol_der,
-                    include_solver=False)
+                    include_solver=False, context=self.context)
 
         state.rho = self.rho.copy()
         state.phi = self.phi.copy()
@@ -311,17 +279,15 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
 
     def _solve_core(self, state, rho):
 
-        b=-rho.flatten()/eps0;
-        b[(self.flag_force_zero)]=0;
-        b_sel = self.Msel_T*b
-        phi_sel = self.luobj.solve(b_sel)
-        phi = self.Msel*phi_sel
+        b = -rho.flatten() / eps0 * self.not_force_zero_factor
+        phi = self.context.zeros(b.size)
+        phi[self.idx_sel] = self.luobj.solve(b[self.idx_sel])
 
-        efx = self.Dx*phi
-        efy = self.Dy*phi
-        phi=np.reshape(phi,(self.Nxg,self.Nyg))
-        efx=np.reshape(efx,(self.Nxg,self.Nyg))
-        efy=np.reshape(efy,(self.Nxg,self.Nyg))
+        efx = self.Dx @ phi
+        efy = self.Dy @ phi
+        phi = phi.reshape((self.Nxg, self.Nyg))
+        efx = efx.reshape((self.Nxg, self.Nyg))
+        efy = efy.reshape((self.Nxg, self.Nyg))
         state.efx = efx
         state.efy = efy
         state.phi = phi

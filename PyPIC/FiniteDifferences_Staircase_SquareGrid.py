@@ -52,8 +52,7 @@
 
 import numpy as np
 import scipy.sparse as scsp
-from scipy.sparse.linalg import spsolve
-import scipy.sparse.linalg as ssl
+import xobjects as xo
 from .PyPIC_Scatter_Gather import PyPIC_Scatter_Gather
 from scipy.constants import e, epsilon_0
 
@@ -64,7 +63,9 @@ eps0 = epsilon_0
 
 class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
     #@profile
-    def __init__(self, chamb, Dh, sparse_solver = 'scipy_slu', remove_external_nodes_from_mat=True, include_solver = True):
+    def __init__(self, chamb, Dh, sparse_solver = None, remove_external_nodes_from_mat=True, include_solver = True,
+                 context=xo.context_default):
+        # The matrix is assembled on the host: chamb must work on host arrays
         
         print('Start PIC init.:')
         print('Finite Differences, Square Grid')
@@ -73,9 +74,12 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
         self.Dh = Dh
         if hasattr(chamb, 'x_min') and hasattr(chamb, 'x_max') and hasattr(chamb, 'y_min') and hasattr(chamb, 'y_max'):
             super(FiniteDifferences_Staircase_SquareGrid, self).__init__(dx = self.Dh, dy = self.Dh, 
-                x_min = chamb.x_min, x_max = chamb.x_max, y_min = chamb.y_min, y_max = chamb.y_max)
+                x_min = chamb.x_min, x_max = chamb.x_max, y_min = chamb.y_min, y_max = chamb.y_max, context=context)
         else:
-            super(FiniteDifferences_Staircase_SquareGrid, self).__init__(chamb.x_aper, chamb.y_aper, self.Dh, self.Dh)
+            super(FiniteDifferences_Staircase_SquareGrid, self).__init__(chamb.x_aper, chamb.y_aper, self.Dh, self.Dh,
+                                                                         context=context)
+        to_context = context.nparray_to_context_array
+        sparse_lib = context.splike_lib.sparse
 
         Nyg, Nxg = self.Nyg, self.Nxg
         
@@ -104,8 +108,6 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
         if include_solver:
             A=scsp.lil_matrix((Nxg*Nyg,Nxg*Nyg)); #allocate a sparse matrix
 
-            list_internal_force_zero = []
-
             # Build A matrix
             for u in range(0,Nxg*Nyg):
                 if np.mod(u, Nxg*Nyg//20)==0:
@@ -124,39 +126,11 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
             
             #Remove trivial equtions 
             if remove_external_nodes_from_mat:
-                diagonal = A.diagonal()
-                N_full = len(diagonal)
-                indices_non_id = np.where(diagonal!=1.)[0]
-                N_sel = len(indices_non_id)
-                Msel = scsp.lil_matrix((N_full, N_sel))
-                for ii, ind in enumerate(indices_non_id):
-                    Msel[ind, ii] =1.
+                indices_non_id = np.where(A.diagonal()!=1.)[0]
             else:
-                diagonal = A.diagonal()
-                N_full = len(diagonal)
-                Msel = scsp.lil_matrix((N_full, N_full))
-                for ii in range(N_full):
-                    Msel[ii, ii] =1.
-            Msel = Msel.tocsc()
-            Asel = Msel.T*A*Msel
-            Asel=Asel.tocsc() 
+                indices_non_id = np.arange(A.shape[0])
             
 
-            if sparse_solver == 'scipy_slu':
-                print("Using scipy superlu solver...")
-                luobj = ssl.splu(Asel.tocsc())
-            elif sparse_solver == 'PyKLU':
-                print("Using klu solver...")
-                try:
-                    import PyKLU.klu as klu
-                    luobj = klu.Klu(Asel.tocsc())
-                except Exception as e: 
-                    print("Got exception: ", e)
-                    print("Falling back on scipy superlu solver:")
-                    luobj = ssl.splu(Asel.tocsc())
-            else:
-                raise ValueError('Solver not recognized!!!!\nsparse_solver must be "scipy_slu" or "PyKLU"\n')
-                
             self.xn = xn
             self.yn = yn
             
@@ -165,13 +139,20 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
             self.flag_outside_n_mat = flag_outside_n_mat
             self.flag_inside_n_mat = np.logical_not(flag_outside_n_mat)
             self.flag_border_mat = flag_border_mat
-            self.Asel = Asel
-            self.luobj = luobj
+            self.flag_border_n = flag_border_n
+            self.Asel = sparse_lib.csc_matrix(A[indices_non_id, :][:, indices_non_id].tocsc())
             self.U_sc_eV_stp=0.;
             self.sparse_solver = sparse_solver
-            self.Msel = Msel.tocsc()
-            self.Msel_T = (Msel.T).tocsc()
-            self.flag_border_n = flag_border_n
+            self.build_sparse_solver()
+
+            # The boundary conditions as factors and the selections as indices, avoiding
+            # boolean indexing (a synchronization point on GPU) at each solve
+            self.idx_sel = to_context(indices_non_id)
+            self.inside_factor_n = to_context(flag_inside_n.astype(float))
+            self.idx_border_n = to_context(np.flatnonzero(flag_border_n))
+            self.x_border = to_context(xn[flag_border_n])
+            self.y_border = to_context(yn[flag_border_n])
+            self.border_factor_mat = to_context(np.where(flag_border_mat, 2., 1.))
             
             print('Done PIC init.')
             
@@ -179,10 +160,10 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
             self.solve = self._solve_for_states          
 
 
-        self.rho = np.zeros((self.Nxg,self.Nyg));
-        self.phi = np.zeros((self.Nxg,self.Nyg));
-        self.efx = np.zeros((self.Nxg,self.Nyg));
-        self.efy = np.zeros((self.Nxg,self.Nyg));
+        self.rho = context.zeros((self.Nxg,self.Nyg));
+        self.phi = context.zeros((self.Nxg,self.Nyg));
+        self.efx = context.zeros((self.Nxg,self.Nyg));
+        self.efy = context.zeros((self.Nxg,self.Nyg));
         self.chamb = chamb
         
         
@@ -197,7 +178,8 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
 
         
     def get_state_object(self):
-        state = FiniteDifferences_Staircase_SquareGrid(chamb=self.chamb, Dh=self.Dh, include_solver=False)
+        state = FiniteDifferences_Staircase_SquareGrid(chamb=self.chamb, Dh=self.Dh, include_solver=False,
+                                                       context=self.context)
         
         state.rho = self.rho.copy()
         state.phi = self.phi.copy()
@@ -225,19 +207,14 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
                 
     def _solve_core(self, state, rho, pic_external):
 
-        b=-rho.flatten()/eps0;
-        b[~(self.flag_inside_n)]=0.; #boundary condition
+        b = -rho.flatten() / eps0 * self.inside_factor_n  # boundary condition
 
         if pic_external is not None:
-            x_border = self.xn[self.flag_border_n]
-            y_border = self.yn[self.flag_border_n]
-            phi_border = pic_external.gather_phi(x_border, y_border)
-            b[self.flag_border_n] = phi_border
+            b[self.idx_border_n] = pic_external.gather_phi(self.x_border, self.y_border)
 
-        b_sel = self.Msel_T*b
-        phi_sel = self.luobj.solve(b_sel)
-        phi = self.Msel*phi_sel
-        phi=np.reshape(phi,(self.Nxg,self.Nyg))
+        phi = self.context.zeros(b.size)
+        phi[self.idx_sel] = self.luobj.solve(b[self.idx_sel])
+        phi = phi.reshape((self.Nxg, self.Nyg))
 
         efx = state.efx
         efy = state.efy
@@ -245,8 +222,8 @@ class FiniteDifferences_Staircase_SquareGrid(PyPIC_Scatter_Gather):
         efx[1:self.Nxg-1,:] = phi[0:self.Nxg-2,:] - phi[2:self.Nxg,:];  #central difference on internal nodes
         efy[:,1:self.Nyg-1] = phi[:,0:self.Nyg-2] - phi[:,2:self.Nyg];  #central difference on internal nodes
 
-        efx[self.flag_border_mat]=efx[self.flag_border_mat]*2;
-        efy[self.flag_border_mat]=efy[self.flag_border_mat]*2;
+        efx *= self.border_factor_mat
+        efy *= self.border_factor_mat
         
         state.efx = efx / (2*self.Dh);    #divide grid size
         state.efy = efy / (2*self.Dh); 
