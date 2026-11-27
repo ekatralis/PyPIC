@@ -52,8 +52,6 @@
 
 import numpy as np
 import scipy.sparse as scsp
-from scipy.sparse.linalg import spsolve
-import scipy.sparse.linalg as ssl
 from .PyPIC_Scatter_Gather import PyPIC_Scatter_Gather
 from scipy.constants import e, epsilon_0
 
@@ -64,7 +62,7 @@ eps0 = epsilon_0
 
 class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
     #@profile
-    def __init__(self,chamb, Dh, sparse_solver = 'scipy_slu'):
+    def __init__(self,chamb, Dh, sparse_solver = None):
         
         raise ValueError('This module has been discontinued') # All the state stuff has not been implemented
         
@@ -234,21 +232,10 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
         Asel=Asel.tocsc()
         
 
-        if sparse_solver == 'scipy_slu':
-            print("Using scipy superlu solver...")
-            luobj = ssl.splu(Asel.tocsc())
-        elif sparse_solver == 'PyKLU':
-            print("Using klu solver...")
-            try:
-                import PyKLU.klu as klu
-                luobj = klu.Klu(Asel.tocsc())
-            except Exception as e: 
-                print("Got exception: ", e)
-                print("Falling back on scipy superlu solver:")
-                luobj = ssl.splu(Asel.tocsc())
-        else:
-            raise ValueError('Solver not recognized!!!!\nsparse_solver must be "scipy_klu" or "PyKLU"\n')
-            
+        self.Asel = Asel
+        self.sparse_solver = sparse_solver
+        self.build_sparse_solver()
+
         self.xn = xn
         self.yn = yn
         
@@ -258,8 +245,6 @@ class FiniteDifferences_ShortleyWeller_SquareGrid(PyPIC_Scatter_Gather):
         self.flag_inside_n_mat = np.logical_not(flag_outside_n_mat)
         self.flag_border_mat = flag_border_mat
         self.flag_force_zero = flag_force_zero
-        self.Asel = Asel
-        self.luobj = luobj
         self.Dx = Dx.tocsc()
         self.Dy = Dy.tocsc()
 

@@ -1,23 +1,27 @@
 import numpy as np
+import xobjects as xo
 from . import FiniteDifferences_Staircase_SquareGrid as PIC_FD
-from . import FiniteDifferences_ShortleyWeller_SquareGrid as PIC_FDSW
 from . import simple_polygon as spoly
 from .PyPIC_Scatter_Gather import PyPIC_Scatter_Gather
 from scipy.constants import e, epsilon_0
 
 qe = e
 eps0 = epsilon_0
+_as_tuple = lambda result: result if isinstance(result, tuple) else (result,)
+
 class AddInternalGrid(PyPIC_Scatter_Gather):
     def __init__(self, pic_external, x_min_internal, x_max_internal, y_min_internal, y_max_internal, Dh_internal, N_nodes_discard,
-                sparse_solver = 'PyKLU', include_solver = True):
+                sparse_solver = None, include_solver = True):
         
 
+        self.context = pic_external.context
         #build boundary for refinement grid
         box_internal = spoly.SimplePolygon({'Vx':np.array([x_max_internal, x_min_internal, x_min_internal, x_max_internal]),
                                 'Vy':np.array([y_max_internal, y_max_internal, y_min_internal, y_min_internal])})
         if include_solver:
             self.pic_internal = PIC_FD.FiniteDifferences_Staircase_SquareGrid(chamb = box_internal, Dh = Dh_internal, 
-                                    remove_external_nodes_from_mat=False, sparse_solver=sparse_solver, include_solver = True)
+                                    remove_external_nodes_from_mat=False, sparse_solver=sparse_solver, include_solver = True,
+                                    context=self.context)
             #check if the internal grid lies inside the chamber
             x_border = self.pic_internal.xn[self.pic_internal.flag_border_n]
             y_border = self.pic_internal.yn[self.pic_internal.flag_border_n]
@@ -28,7 +32,8 @@ class AddInternalGrid(PyPIC_Scatter_Gather):
 
         else:
             self.pic_internal = PIC_FD.FiniteDifferences_Staircase_SquareGrid(chamb = box_internal, Dh = Dh_internal, 
-                                    remove_external_nodes_from_mat=False, sparse_solver=sparse_solver, include_solver = False)
+                                    remove_external_nodes_from_mat=False, sparse_solver=sparse_solver, include_solver = False,
+                                    context=self.context)
                                     
                                     
         self.sparse_solver = sparse_solver
@@ -46,67 +51,44 @@ class AddInternalGrid(PyPIC_Scatter_Gather):
         self.pic_external.scatter(x_mp, y_mp, nel_mp, charge, flag_add)
         self.pic_internal.scatter(x_mp, y_mp, nel_mp, charge, flag_add)
 
+    def _mask_internal(self, x_mp, y_mp):
+        xp = self.context.nplike_lib
+        return xp.logical_and(
+            xp.logical_and(x_mp > self.x_min_internal + self.D_discard,
+                           x_mp < self.x_max_internal - self.D_discard),
+            xp.logical_and(y_mp > self.y_min_internal + self.D_discard,
+                           y_mp < self.y_max_internal - self.D_discard))
+
+    def _gather_from_grids(self, method, x_mp, y_mp):
+        # Each particle takes the result of the internal grid when inside it, of the external one otherwise
+        mask_internal = self._mask_internal(x_mp, y_mp)
+        method_internal, method_external = getattr(self.pic_internal, method), getattr(self.pic_external, method)
+        if isinstance(self.context, xo.ContextCpu):
+            # Each grid is evaluated only at its own particles
+            idx_internal = np.flatnonzero(mask_internal)
+            idx_external = np.flatnonzero(~mask_internal)
+            results = []
+            for q_internal, q_external in zip(_as_tuple(method_internal(x_mp[idx_internal], y_mp[idx_internal])),
+                                              _as_tuple(method_external(x_mp[idx_external], y_mp[idx_external]))):
+                q = np.zeros_like(x_mp)
+                q[idx_internal] = q_internal
+                q[idx_external] = q_external
+                results.append(q)
+            return results
+        # Both grids are evaluated at all particles (the interpolation returns zero outside a grid) and
+        # the result is selected per particle, avoiding boolean indexing (a synchronization point on GPU)
+        xp = self.context.nplike_lib
+        return [xp.where(mask_internal, q_internal, q_external) for q_internal, q_external in
+                zip(_as_tuple(method_internal(x_mp, y_mp)), _as_tuple(method_external(x_mp, y_mp)))]
+
     def gather(self, x_mp, y_mp):
-        mask_internal = np.logical_and(\
-            np.logical_and(x_mp > self.x_min_internal + self.D_discard, 
-                           x_mp < self.x_max_internal - self.D_discard),
-            np.logical_and(y_mp > self.y_min_internal + self.D_discard, 
-                           y_mp < self.y_max_internal - self.D_discard))
-                           
-        idx_internal = np.flatnonzero(mask_internal)
-        idx_external = np.flatnonzero(~mask_internal)
+        return tuple(self._gather_from_grids('gather', x_mp, y_mp))
 
-        Ex_sc_n_external, Ey_sc_n_external = self.pic_external.gather(x_mp[idx_external], y_mp[idx_external])
-        Ex_sc_n_internal, Ey_sc_n_internal = self.pic_internal.gather(x_mp[idx_internal], y_mp[idx_internal])
-        
-        Ex_sc_n = np.zeros_like(x_mp)
-        Ey_sc_n = np.zeros_like(x_mp)
-        
-        Ex_sc_n[idx_external] = Ex_sc_n_external
-        Ey_sc_n[idx_external] = Ey_sc_n_external
-        Ex_sc_n[idx_internal] = Ex_sc_n_internal
-        Ey_sc_n[idx_internal] = Ey_sc_n_internal
-        
-        return Ex_sc_n, Ey_sc_n
-        
     def gather_phi(self, x_mp, y_mp):
-        mask_internal = np.logical_and(\
-            np.logical_and(x_mp > self.x_min_internal + self.D_discard, 
-                           x_mp < self.x_max_internal - self.D_discard),
-            np.logical_and(y_mp > self.y_min_internal + self.D_discard, 
-                           y_mp < self.y_max_internal - self.D_discard))
-                           
-        idx_internal = np.flatnonzero(mask_internal)
-        idx_external = np.flatnonzero(~mask_internal)
-
-        phi_sc_n_external = self.pic_external.gather_phi(x_mp[idx_external], y_mp[idx_external])
-        phi_sc_n_internal = self.pic_internal.gather_phi(x_mp[idx_internal], y_mp[idx_internal])
-        
-        phi_sc_n = np.zeros_like(x_mp)
-        
-        phi_sc_n[idx_external] = phi_sc_n_external
-        phi_sc_n[idx_internal] = phi_sc_n_internal
-
-        return phi_sc_n
+        return self._gather_from_grids('gather_phi', x_mp, y_mp)[0]
 
     def gather_rho(self, x_mp, y_mp):
-        mask_internal = np.logical_and(\
-            np.logical_and(x_mp > self.x_min_internal + self.D_discard, 
-                           x_mp < self.x_max_internal - self.D_discard),
-            np.logical_and(y_mp > self.y_min_internal + self.D_discard, 
-                           y_mp < self.y_max_internal - self.D_discard))
-                           
-        idx_internal = np.flatnonzero(mask_internal)
-        idx_external = np.flatnonzero(~mask_internal)
-        rho_sc_n_external = self.pic_external.gather_rho(x_mp[idx_external], y_mp[idx_external])
-        rho_sc_n_internal = self.pic_internal.gather_rho(x_mp[idx_internal], y_mp[idx_internal])
-        
-        rho_sc_n = np.zeros_like(x_mp)
-        
-        rho_sc_n[idx_external] = rho_sc_n_external
-        rho_sc_n[idx_internal] = rho_sc_n_internal
-
-        return rho_sc_n
+        return self._gather_from_grids('gather_rho', x_mp, y_mp)[0]
 
     def solve(self, rho = None, flag_verbose = False):
         if rho is not None:
@@ -154,7 +136,7 @@ class AddInternalGrid(PyPIC_Scatter_Gather):
     
         
 class AddMultiGrids(PyPIC_Scatter_Gather):
-    def __init__(self, pic_main, grids, sparse_solver='PyKLU', include_solver = True):
+    def __init__(self, pic_main, grids, sparse_solver=None, include_solver = True):
 
 
         n_grids = len(grids)
@@ -175,6 +157,7 @@ class AddMultiGrids(PyPIC_Scatter_Gather):
 
                             
         pic_list = pic_list[1:]
+        self.context = pic_main.context
         self.n_grids = n_grids
         self.pic_list = pic_list
         self.pic_main = pic_main
@@ -221,7 +204,7 @@ class AddMultiGrids(PyPIC_Scatter_Gather):
 
 class AddTelescopicGrids(AddMultiGrids):
     def __init__(self, pic_main, f_telescope, target_grid, N_nodes_discard, N_min_Dh_main,
-                    sparse_solver='PyKLU'):
+                    sparse_solver=None):
         
         x_min_target = target_grid['x_min_target']
         x_max_target = target_grid['x_max_target']
@@ -273,7 +256,6 @@ class AddTelescopicGrids(AddMultiGrids):
         Sx_list = Sx_list[::-1]
         Sy_list = Sy_list[::-1]
         Dh_list = Dh_list[::-1] 
-        pic_list = [pic_main]
 
 
         grids = []

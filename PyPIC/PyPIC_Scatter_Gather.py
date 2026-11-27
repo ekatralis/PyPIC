@@ -117,6 +117,9 @@ _kernels = {
 qe=1.602176565e-19;
 eps0=8.8541878176e-12;
 
+_legacy_solver_names = {'klu': 'PyKLU', 'scipy_slu': 'scipySLU', 'cupy_splu': 'cupySLU', 'luLU': 'CachedSLU'}
+
+
 class PyPIC_Scatter_Gather(object):
     #__metadata__ = ABCMeta
 
@@ -203,6 +206,13 @@ class PyPIC_Scatter_Gather(object):
         # A restored (unpickled) context has no compiled kernels
         self.__dict__.update(state)
         self._add_kernels()
+
+    def build_sparse_solver(self):
+        # Factorizes self.Asel with the solver that xobjects chooses for the context,
+        # unless self.sparse_solver forces one (names used before xobjects are accepted)
+        force_solver = _legacy_solver_names.get(self.sparse_solver, self.sparse_solver)
+        self.luobj = xo.sparse.factorized_sparse_solver(self.Asel, force_solver=force_solver, context=self.context)
+        print('Sparse solver: %s' % type(self.luobj).__name__)
 
     #@profile
     def scatter(self, x_mp, y_mp, nel_mp, charge = -qe, flag_add=False):

@@ -91,3 +91,24 @@ def test_gather_without_particles_returns_empty_arrays():
     pic.efx = pic.efy = np.zeros((5, 5))
     ex, ey = pic.gather(np.array([]), np.array([]))
     assert ex.shape == ey.shape == (0,)
+
+
+@pytest.mark.parametrize('sparse_solver, solver_class', [
+    ('scipy_slu', 'SuperLU'), ('scipySLU', 'SuperLU'), ('klu', 'Klu'), ('PyKLU', 'Klu')])
+def test_sparse_solver_choice(sparse_solver, solver_class):
+    # The default solver is chosen by xobjects (PyKLU, else SciPy SuperLU, on CPU); the
+    # old and the xobjects names force one, and all solve the same system
+    pytest.importorskip('PyKLU')
+    from PyPIC.FiniteDifferences_Staircase_SquareGrid import (
+        FiniteDifferences_Staircase_SquareGrid,
+    )
+    from PyPIC.geom_impact_ellip import ellip_cham_geom_object
+
+    pics = [FiniteDifferences_Staircase_SquareGrid(ellip_cham_geom_object(1., 1.), Dh=0.1, sparse_solver=solver)
+            for solver in (None, sparse_solver)]
+    assert type(pics[0].luobj).__name__ == 'Klu'
+    assert type(pics[1].luobj).__name__ == solver_class
+    for pic in pics:
+        pic.scatter(np.array([0.15]), np.array([0.05]), np.array([1.]))
+        pic.solve()
+    assert_allclose(pics[1].phi, pics[0].phi, rtol=1e-12, atol=1e-12 * np.max(np.abs(pics[0].phi)))
