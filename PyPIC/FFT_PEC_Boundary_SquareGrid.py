@@ -51,6 +51,7 @@
 #----------------------------------------------------------------------
 
 import numpy as np
+import xobjects as xo
 from .PyPIC_Scatter_Gather import PyPIC_Scatter_Gather
 from scipy.constants import e, epsilon_0
 import scipy as sp
@@ -67,14 +68,15 @@ eps0=epsilon_0
 
 class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
     #@profile
-    def __init__(self, x_aper, y_aper, Dh, fftlib='pyfftw'):
+    def __init__(self, x_aper, y_aper, Dh, fftlib='pyfftw', context=xo.context_default):
         
         print('Start PIC init.:')
         print('FFT, PEC Boundary, Square Grid')
 
 
         self.Dh = Dh		
-        super(FFT_PEC_Boundary_SquareGrid, self).__init__(x_aper, y_aper, self.Dh, self.Dh)
+        super(FFT_PEC_Boundary_SquareGrid, self).__init__(x_aper, y_aper, self.Dh, self.Dh, context=context)
+        xp = context.nplike_lib
 
         
         
@@ -83,10 +85,10 @@ class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
         self.j_min = np.min(np.where(self.yg>=-y_aper)[0])
         self.j_max = np.max(np.where(self.yg<=y_aper)[0])+1
 
-        self.rho = np.zeros((self.Nxg,self.Nyg))
-        self.phi = np.zeros((self.Nxg,self.Nyg))
-        self.efx = np.zeros((self.Nxg,self.Nyg))
-        self.efy = np.zeros((self.Nxg,self.Nyg))
+        self.rho = context.zeros((self.Nxg,self.Nyg))
+        self.phi = context.zeros((self.Nxg,self.Nyg))
+        self.efx = context.zeros((self.Nxg,self.Nyg))
+        self.efy = context.zeros((self.Nxg,self.Nyg))
         
         
         m, n = self.rho[self.i_min:self.i_max,self.j_min:self.j_max].shape;
@@ -95,8 +97,8 @@ class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
         yy = np.arange(1,n+0.5,1);
         
         YY, XX = np.meshgrid(yy,xx) 
-        self.green = 4.*eps0*(np.sin(XX/2*np.pi/float(m+1.))**2/self.Dh**2+\
-                   np.sin(YY/2.*np.pi/float(n+1.))**2/self.Dh**2);
+        self.green = context.nparray_to_context_array(4.*eps0*(np.sin(XX/2*np.pi/float(m+1.))**2/self.Dh**2+\
+                   np.sin(YY/2.*np.pi/float(n+1.))**2/self.Dh**2));
                    
         
         # handle border
@@ -118,8 +120,11 @@ class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
         [gx,gy]=np.gradient(np.double(flag_outside_n_mat));
         gradmod=abs(gx)+abs(gy);
         flag_border_mat=np.logical_and((gradmod>0), flag_outside_n_mat);
-        self.flag_border_mat = flag_border_mat
-        
+        self.flag_border_mat = context.nparray_to_context_array(flag_border_mat)
+
+        if fftlib == 'pyfftw' and not isinstance(context, xo.ContextCpu):
+            fftlib = 'numpy'  # pyfftw runs on the CPU only, the FFT of the context is used instead
+
         if fftlib == 'pyfftw':
             try:
                 import pyfftw
@@ -136,8 +141,8 @@ class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
                 self.ffti = lambda xx: np.fft.fft(xx, axis=0)
                 self.fftj = lambda xx: np.fft.fft(xx, axis=1)
         elif fftlib == 'numpy':
-                self.ffti = lambda xx: np.fft.fft(xx, axis=0)
-                self.fftj = lambda xx: np.fft.fft(xx, axis=1)
+                self.ffti = lambda xx: xp.fft.fft(xx, axis=0)
+                self.fftj = lambda xx: xp.fft.fft(xx, axis=1)
         else:
             raise ValueError('fftlib not recognized!!!!')
                         
@@ -146,13 +151,13 @@ class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
         m, n = x.shape;
         
         #transform along i
-        tmp = np.zeros((2*m + 2, n))
+        tmp = self.context.zeros((2*m + 2, n))
         tmp[1:m+1, :] = x
         tmp=-(self.ffti(tmp).imag)	
         xtr_i = np.sqrt(2./(m+1.))*tmp[1:m+1, :]
         
         #transform along j
-        tmp = np.zeros((m, 2*n + 2))
+        tmp = self.context.zeros((m, 2*n + 2))
         tmp[:, 1:n+1] = xtr_i
         tmp=-(self.fftj(tmp).imag)	
         x_bar = np.sqrt(2./(n+1.))*tmp[:, 1:n+1]
@@ -162,7 +167,7 @@ class FFT_PEC_Boundary_SquareGrid(PyPIC_Scatter_Gather):
 
     #@profile    
     def solve(self, rho = None, flag_verbose = False):
-        if rho == None:
+        if rho is None:
             rho = self.rho
 
         rhocut = rho[self.i_min:self.i_max,self.j_min:self.j_max]

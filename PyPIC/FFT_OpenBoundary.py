@@ -51,6 +51,7 @@
 #----------------------------------------------------------------------
 
 import numpy as np
+import xobjects as xo
 import scipy.sparse as scsp
 from scipy.sparse.linalg import spsolve
 import scipy.sparse.linalg as ssl
@@ -64,7 +65,7 @@ eps0=epsilon_0
 
 class FFT_OpenBoundary(PyPIC_Scatter_Gather):
     #@profile
-    def __init__(self, x_aper, y_aper, Dh=None, dx=None, dy=None, fftlib = 'pyfftw'):
+    def __init__(self, x_aper, y_aper, Dh=None, dx=None, dy=None, fftlib = 'pyfftw', context=xo.context_default):
         
         print('Start PIC init.:')
         print('FFT, Open Boundary')
@@ -81,7 +82,8 @@ class FFT_OpenBoundary(PyPIC_Scatter_Gather):
         else:
             raise ValueError('Dh or dx and dy must be specified!!!')
         
-        super(FFT_OpenBoundary, self).__init__(x_aper, y_aper, dx, dy)
+        super(FFT_OpenBoundary, self).__init__(x_aper, y_aper, dx, dy, context=context)
+        xp = context.nplike_lib
 
 
         nx = len(self.xg)
@@ -104,8 +106,11 @@ class FFT_OpenBoundary(PyPIC_Scatter_Gather):
         fgreen[ny:, nx:] = fgreen[ny:0:-1, nx:0:-1]
 
         self.fgreen = fgreen
-        self.fgreentr = np.fft.fft2(fgreen).copy()
-        
+        self.fgreentr = context.nparray_to_context_array(np.fft.fft2(fgreen).copy())
+
+        if fftlib == 'pyfftw' and not isinstance(context, xo.ContextCpu):
+            fftlib = 'numpy'  # pyfftw runs on the CPU only, the FFT of the context is used instead
+
         if fftlib == 'pyfftw':
             try:
                 import pyfftw
@@ -146,14 +151,11 @@ class FFT_OpenBoundary(PyPIC_Scatter_Gather):
                 fftlib = 'numpy'
 
         if fftlib == 'numpy':
-            print('Using numpy FFT')
-
-            self.tmprho = (self.fgreen*(1.+1j))*0.
-            self.tmpphi = (self.fgreen*(1.+1j))*0.
+            print('Using %s FFT' % xp.__name__)
 
             def fft2_numpy():
-                self.phifft = np.fft.fft2(self.tmprho) * self.fgreentr
-                self.tmpphi = np.fft.ifft2(self.phifft)
+                self.phifft = xp.fft.fft2(self.tmprho) * self.fgreentr
+                self.tmpphi = xp.fft.ifft2(self.phifft)
 
             self.fft2 = fft2_numpy
                 
@@ -161,17 +163,17 @@ class FFT_OpenBoundary(PyPIC_Scatter_Gather):
             raise ValueError('fftlib not recognized!!!!')
             
 
-        self.rho = np.zeros((self.Nxg,self.Nyg))
-        self.phi = np.zeros((self.Nxg,self.Nyg))
-        self.efx = np.zeros((self.Nxg,self.Nyg))
-        self.efy = np.zeros((self.Nxg,self.Nyg))
+        self.rho = context.zeros((self.Nxg,self.Nyg))
+        self.phi = context.zeros((self.Nxg,self.Nyg))
+        self.efx = context.zeros((self.Nxg,self.Nyg))
+        self.efy = context.zeros((self.Nxg,self.Nyg))
         
         self.hlpphi = (self.phi*(1.+1j))*0.
         self.hlpefx = (self.efx*(1.+1j))*0.
         self.hlpefy = (self.efy*(1.+1j))*0.
 
-        self.tmprho = (self.fgreen*(1.+1j))*0.
-        self.tmpphi = (self.fgreen*(1.+1j))*0.
+        self.tmprho = context.zeros(fgreen.shape, dtype=complex)
+        self.tmpphi = context.zeros(fgreen.shape, dtype=complex)
 
         self.Dh = Dh
         self.nx = nx
@@ -185,13 +187,13 @@ class FFT_OpenBoundary(PyPIC_Scatter_Gather):
 
         self._solve_core(rho)
 
-        self.phi = np.real(self.hlpphi)
-        self.efx = np.real(self.hlpefx)
-        self.efy = np.real(self.hlpefy) 
+        self.phi = self.hlpphi.real
+        self.efx = self.hlpefx.real
+        self.efy = self.hlpefy.real
 
 
     def get_state_object(self):
-        state = PyPIC_Scatter_Gather(xg = self.xg, yg = self.yg)
+        state = PyPIC_Scatter_Gather(xg = self.xg, yg = self.yg, context=self.context)
         
         state.rho = self.rho.copy()
         state.phi = self.phi.copy()
@@ -222,21 +224,21 @@ class FFT_OpenBoundary(PyPIC_Scatter_Gather):
             
             self._solve_core(state.rho)
             
-            state.phi = np.real(self.hlpphi)
-            state.efx = np.real(self.hlpefx)
-            state.efy = np.real(self.hlpefy) 
+            state.phi = self.hlpphi.real
+            state.efx = self.hlpefx.real
+            state.efy = self.hlpefy.real
 
         else:
             rho = 1*states[0].rho + 1j*states[1].rho
             
             self._solve_core(rho)
             
-            states[1].phi = np.imag(self.hlpphi)
-            states[1].efx = np.imag(self.hlpefx)
-            states[1].efy = np.imag(self.hlpefy)
-            states[0].phi = np.real(self.hlpphi)
-            states[0].efx = np.real(self.hlpefx)
-            states[0].efy = np.real(self.hlpefy)
+            states[1].phi = self.hlpphi.imag
+            states[1].efx = self.hlpefx.imag
+            states[1].efy = self.hlpefy.imag
+            states[0].phi = self.hlpphi.real
+            states[0].efx = self.hlpefx.real
+            states[0].efy = self.hlpefy.real
 
     #@profile
     def _solve_core(self, rho):
