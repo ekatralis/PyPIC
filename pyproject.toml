@@ -14,7 +14,7 @@ dependencies = ["numpy>=1.26", "scipy", "xobjects"]
 "Source Code" = "https://github.com/PyCOMPLETE/PyPIC"
 
 [project.optional-dependencies]
-tests = ["pytest"]
+tests = ["pytest", "meson", "ninja"]
 examples = ["matplotlib"]
 fftw = ["pyfftw"]
 
@@ -34,3 +34,4 @@ version = {attr = "PyPIC._version.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["context_dependent: parametrized over the xobjects test contexts"]
