@@ -18,9 +18,23 @@ from PyPIC import PyPIC_Scatter_Gather as kernels
 class F2PyBuildExt(build_ext):
     """Let setuptools manage placement and editable installs of the F2PY modules and prebuilt kernels."""
 
+    def build_extensions(self):
+        super().build_extensions()
+        # Leave out the OpenMP kernels if they could not be built (see build_extension)
+        self.extensions = [ext for ext in self.extensions if ext.name not in kernels_openmp
+                           or Path(self.get_ext_fullpath(ext.name)).exists()]
+
     def build_extension(self, ext):
-        if ext is kernels_extension:
-            return kernels.build_prebuilt_kernels(Path(self.get_ext_fullpath(ext.name)).parent)
+        if ext.name in kernels_openmp:
+            openmp = kernels_openmp[ext.name]
+            try:
+                kernels.build_prebuilt_kernels(Path(self.get_ext_fullpath(ext.name)).parent, openmp)
+            except Exception as exc:
+                if not openmp:
+                    raise
+                # e.g. a compiler without OpenMP: the OpenMP kernels are then compiled when used
+                print(f'Not prebuilding the OpenMP kernels: {exc}')
+            return
         module_name = ext.name.rsplit('.', 1)[-1]
         sources = [str(Path(source).resolve()) for source in ext.sources]
         destination = Path(self.get_ext_fullpath(ext.name)).resolve()
@@ -51,9 +65,10 @@ extensions = [
     ]
 ]
 
-# CPU kernels compiled at installation, so that runs do not compile them (see PyPIC/PyPIC_Scatter_Gather.py)
-kernels_extension = Extension('PyPIC.' + kernels.prebuilt_module_name(),
-                              [str(source.relative_to(ROOT)) for source in kernels._sources])
-extensions.append(kernels_extension)
+# Serial and OpenMP CPU kernels compiled at installation, so that runs do not compile them
+# (see PyPIC/PyPIC_Scatter_Gather.py)
+kernels_openmp = {'PyPIC.' + kernels.prebuilt_module_name(openmp): openmp for openmp in (False, True)}
+extensions += [Extension(name, [str(source.relative_to(ROOT)) for source in kernels._sources])
+               for name in kernels_openmp]
 
 setup(ext_modules=extensions, cmdclass={'build_ext': F2PyBuildExt})
