@@ -63,7 +63,11 @@ python -m build
 ```
 
 The tests check native-module imports, numerical deposition/interpolation,
-the complex error function, and a Poisson solve.
+the complex error function, and a Poisson solve. They also compare the
+deposition and interpolation kernels with the Fortran routines they replaced
+(`tests/reference/`, compiled when the tests run) on every available xobjects
+test context (CPU, CPU with OpenMP, GPU); select them with
+`XOBJECTS_TEST_CONTEXTS`, e.g. `"ContextCpu;ContextCupy"`.
 `python -m build` creates a source distribution and builds a wheel from it.
 Generated binaries are specific to the Python/platform used for the build.
 
