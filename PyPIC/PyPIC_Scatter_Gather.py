@@ -50,7 +50,9 @@
 #     all references.                                                  
 #----------------------------------------------------------------------
 
+import hashlib
 from pathlib import Path
+import sysconfig
 
 import numpy as np
 import xobjects as xo
@@ -113,6 +115,28 @@ _kernels = {
         n_threads="N_mp",
     ),
 }
+
+# The header is passed as a file (not an #include line) so that the source text, and
+# with it the CuPy kernel cache key, changes whenever the header changes
+_sources = [Path(__file__).parent / 'headers' / 'scatter_gather.h']
+
+
+def prebuilt_module_name():
+    """Name of the CPU kernel module compiled at installation. It contains a hash of the
+    sources, the kernel signatures and the xobjects version, so a stale module is never loaded."""
+    sha = hashlib.sha256(xo.__version__.encode())
+    for source in _sources:
+        sha.update(source.read_bytes())
+    for name, kernel in _kernels.items():
+        sha.update(repr((name, [(a.atype.__name__, a.pointer, a.const, a.name) for a in kernel.args])).encode())
+    return 'pypic_kernels_cpu_' + sha.hexdigest()[:16]
+
+
+def build_prebuilt_kernels(directory):
+    """Compile the CPU kernels into `directory` (called by setup.py at installation)."""
+    xo.ContextCpu().build_kernels(_kernels, module_name=prebuilt_module_name(),
+                                  containing_dir=directory, sources=_sources)
+
 
 qe=1.602176565e-19;
 eps0=8.8541878176e-12;
@@ -196,11 +220,16 @@ class PyPIC_Scatter_Gather(object):
 
                         
     def _add_kernels(self):
+        # Compiled on the first call; prebuilt for the serial CPU context
         if 'compute_sc_rho' not in self.context.kernels:
-            # The header is passed as a file (not an #include line) so that the source text, and
-            # with it the CuPy kernel cache key, changes whenever the header changes
-            self.context.add_kernels(sources=[Path(__file__).parent / 'headers' / 'scatter_gather.h'],
-                                     kernels=_kernels)
+            module_name = prebuilt_module_name()
+            here = Path(__file__).parent
+            if (isinstance(self.context, xo.ContextCpu) and not self.context.openmp_enabled
+                    and not xo.settings.force_kernel_compilation
+                    and (here / (module_name + sysconfig.get_config_var('EXT_SUFFIX'))).exists()):
+                self.context.kernels.update(self.context.kernels_from_file(module_name, _kernels, containing_dir=here))
+            else:
+                self.context.add_kernels(sources=_sources, kernels=_kernels)
 
     def __setstate__(self, state):
         # A restored (unpickled) context has no compiled kernels

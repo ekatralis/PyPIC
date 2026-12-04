@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=77", "numpy>=1.26", "meson>=1.2", "ninja"]
+requires = ["setuptools>=77", "numpy>=1.26", "meson>=1.2", "ninja", "xobjects"]
 
 [project]
 name = "pypic-poisson"
