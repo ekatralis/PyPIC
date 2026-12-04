@@ -123,9 +123,10 @@ _sources = [Path(__file__).parent / 'headers' / 'scatter_gather.h']
 
 def prebuilt_module_name():
     """Name of the CPU kernel module compiled at installation. It contains a hash of the
-    sources, the kernel signatures and the xobjects version, so a stale module is never loaded."""
-    sha = hashlib.sha256(xo.__version__.encode())
-    for source in _sources:
+    sources, the xobjects headers they include and the kernel signatures, so a stale module is
+    never loaded."""
+    sha = hashlib.sha256()
+    for source in _sources + sorted((Path(xo.__file__).parent / 'headers').glob('*.h')):
         sha.update(source.read_bytes())
     for name, kernel in _kernels.items():
         sha.update(repr((name, [(a.atype.__name__, a.pointer, a.const, a.name) for a in kernel.args])).encode())
