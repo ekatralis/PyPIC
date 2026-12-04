@@ -37,11 +37,11 @@ python -m pip install -e .
 ```
 
 Pip installs Python build dependencies in an isolated build environment and
-compiles all four core Fortran extensions. No manual `make` step or precompiled
+compiles the four core Fortran extensions and the CPU kernels. No manual `make` step or precompiled
 binaries are needed. NumPy and SciPy are runtime dependencies.
 The legacy GPU and FPPS solvers are no longer included.
 
-Python edits take effect immediately. After changing Fortran
+Python edits take effect immediately. After changing Fortran or C
 sources, rerun the installation command to rebuild the extensions. Use
 `python -m pip install .` for a regular installation.
 
