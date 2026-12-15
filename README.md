@@ -37,7 +37,8 @@ python -m pip install -e .
 ```
 
 Pip installs Python build dependencies in an isolated build environment and
-compiles the four core Fortran extensions and the CPU kernels. No manual `make` step or precompiled
+compiles one Fortran extension (the complex error function used by the
+Bassetti-Erskine field) and the CPU kernels (serial and OpenMP). No manual `make` step or precompiled
 binaries are needed. NumPy and SciPy are runtime dependencies.
 The legacy GPU and FPPS solvers are no longer included.
 
