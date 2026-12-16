@@ -56,6 +56,8 @@ import sysconfig
 
 import numpy as np
 import xobjects as xo
+
+from ._version import __version__
 #~ from abc import abstractmethod, ABCMeta
 
 na = lambda x:np.array([x])
@@ -151,7 +153,7 @@ class PyPIC_Scatter_Gather(object):
     def __init__(self, x_aper=None, y_aper=None, dx=None, dy=None, xg=None, yg=None, 
                 x_min=None, x_max=None, y_min=None, y_max=None, *args, context=xo.context_default, **kwargs):
 
-        print('PyPIC Version 2.4.5')
+        print(f'PyPIC Version {__version__}')
 
         self.context = context
         self._add_kernels()
