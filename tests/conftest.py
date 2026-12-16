@@ -13,8 +13,8 @@ REFERENCE = Path(__file__).parent / 'reference'
 
 @pytest.fixture(scope='session')
 def fortran_reference(tmp_path_factory):
-    """The Fortran routines replaced by the xobjects kernels (tests/reference, from commit
-    229ae1b^), compiled into one module for the test session."""
+    """The Fortran routines replaced by the xobjects kernels (tests/reference, as released
+    in v2.5.1), compiled into one module for the test session."""
     if shutil.which(os.environ.get('FC', 'gfortran')) is None:
         pytest.skip('the Fortran reference routines need a Fortran compiler')
     directory = tmp_path_factory.mktemp('reference')
